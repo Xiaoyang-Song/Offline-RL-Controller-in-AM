@@ -1,13 +1,13 @@
 """
 Document/make_overview_figure_v5.py   (copy of make_overview_figure.py, v4, which is kept unchanged)
-v5 changes: panel 1 shows the build plate (substrate) and the deposited layers as a front face under
-each field map (s_0 = top of the bare plate); the footer strip with the four key properties is removed.
+v5 changes: panel 1 starts from a separate drawing of the build plate (substrate), which leads to the
+initial field s_0; the footer strip with the four key properties is removed.
 Method overview figure: (1) the multilayer FE process, (2) the two-stage probabilistic digital twin
 (increment prediction, uncertainty decomposition and propagation), (3) online learning in the twin,
 and a footer strip with the four key properties.
 Notation follows the paper: s_0 = ambient field, layer l maps s_{l-1} -> u_l (heating) -> s_l (cooling).
 All insets are drawn from real data / results:
-  * temperature fields   : test build 0 (as in fig_example_trajectory)
+  * temperature fields   : first test build with max T <= 3000 K on the shown layers (build 151)
   * propagation ratio map: surrogate_model_v3/results_propagation_maps_narrow/propagation_maps.npz (layer 6)
   * multistep curves     : surrogate_model_v3/results_multistep/paper_fig_multistep_gap_matched.npz (narrow)
 
@@ -22,7 +22,7 @@ import matplotlib.lines as mlines
 import matplotlib.pyplot as plt
 import matplotlib.tri as mtri
 from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
-from matplotlib.patches import Circle, Ellipse, FancyArrowPatch, FancyBboxPatch, Rectangle
+from matplotlib.patches import Circle, Ellipse, FancyArrowPatch, FancyBboxPatch, Polygon, Rectangle
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -114,7 +114,7 @@ def panel(x, w, n, title, sub, color, xl):
 # ================================================================== panels
 P1, P2, P3 = (0.008, 0.280), (0.300, 0.400), (0.712, 0.280)
 panel(*P1, 1, "Multilayer LPBF process", "finite-element simulation (ground truth)", HEAT, HEAT_XL)
-panel(*P2, 2, "Two-stage probabilistic digital twin", "learned increments with propagated uncertainty", UNC, UNC_XL)
+panel(*P2, 2, "Two-stage probabilistic digital twin", "learned changes with propagated uncertainty", UNC, UNC_XL)
 panel(*P3, 3, "Online learning in the twin", "uncertainty-aware policy optimization", RL, RL_XL)
 for xa in (P1[0] + P1[1], P2[0] + P2[1]):
     arrow((xa + 0.001, 0.50), (xa + 0.011, 0.50), color=INK3, lw=1.4, ms=9)
@@ -122,44 +122,41 @@ for xa in (P1[0] + P1[1], P2[0] + P2[1]):
 # ------------------------------------------------------------------ (1) process
 _, _, test = split_trajectories(load_trajectories(os.path.join(ROOT, "Data/DatasetV2_layer_12_samples_5000.pkl")),
                                 0.10, 0.10, 42)
-traj = test[0]
+MAX_T = 3000.0                                                 # panel 1 example: max T over the shown layers <= MAX_T
+_tmax = np.array([max(max(np.max(tr[k].u_heat_final), np.max(tr[k].u_final)) for k in (0, 11)) for tr in test])
+_ok = np.flatnonzero(_tmax <= MAX_T)
+TRAJ = int(_ok[0]) if len(_ok) else int(np.argmin(_tmax))      # -> test build 151 (max 2914 K)
+traj = test[TRAJ]
+print(f"panel 1: test build {TRAJ}, max T over layers 1 and 12 = {_tmax[TRAJ]:.0f} K")
 nodes = load_mesh_nodes(os.path.join(ROOT, "surrogate_model/mesh.mat"))
 tri = mtri.Triangulation(nodes[:, 0], nodes[:, 1])
 fracs = np.linspace(0.4, 0.5, 12)
-VMIN, VMAX = 300.0, 5000.0
-x1, wfield = P1[0] + 0.066, 0.176
+VMIN, VMAX = 300.0, MAX_T
+x1, wfield = P1[0] + 0.066, 0.160
 hf = wfield * (H_DOM / W_DOM) * (FW / FH_TOP)
 
 # governing equation (heat conduction), compact chip under the header
-box(P1[0] + 0.014, 0.828, P1[1] - 0.028, 0.064, GREY_XL, "none", r=0.008, z=1)
-text(P1[0] + P1[1] / 2, 0.874,
+box(P1[0] + 0.014, 0.817, P1[1] - 0.028, 0.060, GREY_XL, "none", r=0.008, z=1)
+text(P1[0] + P1[1] / 2, 0.860,
      "$\\rho c_p\\,\\partial T/\\partial t=\\nabla\\cdot(k\\nabla T)+q(a_l)$", fontsize=8.5)
-text(P1[0] + P1[1] / 2, 0.842, "transient heat conduction", fontsize=7.0, color=INK2)
+text(P1[0] + P1[1] / 2, 0.830, "transient heat conduction", fontsize=7.0, color=INK2)
 
 
 PLATE, PLATE_E = "#7d8792", "#5d6670"                         # build plate (as in fig_sim_setup)
-NEWL, OLDL, OLDL_E = "#e9a15f", "#e4d6b8", "#b49f78"                              # newest deposited layer / earlier layers
-FACE = 0.024                                                   # height of the front face (substrate + layers)
+PLATE_T, PLATE_S = "#b7bec6", "#68717c"                       # plate top / side faces
 
 
-def face(y, n_layers):
-    """Front face under a field map: grey build plate with n_layers deposited layers on top (newest orange)."""
-    y0, hp = y - FACE, FACE * (0.45 if n_layers else 1.0)
-    fig.add_artist(Rectangle((x1, y0), wfield, hp, transform=F, fc=PLATE, ec="none", zorder=4))
-    if n_layers:
-        n_draw = min(n_layers, 4)                              # a few strips stand for the stack
-        hl = (FACE - hp) / n_draw
-        for k in range(n_draw):
-            fig.add_artist(Rectangle((x1, y0 + hp + k * hl), wfield, hl, transform=F,
-                                     fc=NEWL if k == n_draw - 1 else OLDL, ec=OLDL_E, lw=0.3, zorder=4))
-    else:
-        text(x1 + wfield / 2, y0 + FACE / 2 - 0.001, "build plate (substrate)", fontsize=6.2, color="white",
-             zorder=9)
-    fig.add_artist(Rectangle((x1, y0), wfield, FACE, transform=F, fill=False, ec=PLATE_E, lw=0.4, zorder=4.5))
+def plate(y0, w=0.122, h=0.020, dx=0.012, dy=0.014):
+    """Stand-alone build plate (substrate) drawn as a slab in cabinet projection; y0 = bottom of the front face."""
+    xa = x1 + (wfield - w - dx) / 2
+    fig.add_artist(Polygon([(xa, y0 + h), (xa + w, y0 + h), (xa + w + dx, y0 + h + dy), (xa + dx, y0 + h + dy)],
+                           closed=True, transform=F, fc=PLATE_T, ec=PLATE_E, lw=0.4, zorder=4))
+    fig.add_artist(Polygon([(xa + w, y0), (xa + w + dx, y0 + dy), (xa + w + dx, y0 + h + dy), (xa + w, y0 + h)],
+                           closed=True, transform=F, fc=PLATE_S, ec=PLATE_E, lw=0.4, zorder=4))
+    fig.add_artist(Rectangle((xa, y0), w, h, transform=F, fc=PLATE, ec=PLATE_E, lw=0.4, zorder=4))
 
 
-def field(y, values, layer, label, sub, col, n_layers=0):
-    face(y, n_layers)
+def field(y, values, layer, label, sub, col):
     ax = fig.add_axes([x1, y, wfield, hf])
     ax.tricontourf(tri, np.clip(values, VMIN, VMAX), levels=np.linspace(VMIN, VMAX, 40), cmap=THERMAL)
     side = min(W_DOM, H_DOM) * fracs[layer]
@@ -175,31 +172,34 @@ def step(y_top, y_bot, label, col):
     text(x1 + wfield / 2 + 0.008, (y_top + y_bot) / 2, label, ha="left", fontsize=7.1, color=col)
 
 
-ys = [0.728, 0.590, 0.452, 0.268, 0.130]
-field(ys[0], np.full(len(nodes), 300.0), 0, "$\\mathbf{s}_0$", "ambient", INK2, 0)
-field(ys[1], np.asarray(traj[0].u_heat_final).ravel(), 0, "$\\mathbf{u}_1$", "heated", HEAT, 1)
-field(ys[2], np.asarray(traj[0].u_final).ravel(), 0, "$\\mathbf{s}_1$", "cooled", COOL, 1)
-field(ys[3], np.asarray(traj[11].u_heat_final).ravel(), 11, "$\\mathbf{u}_{12}$", "heated", HEAT, 12)
-field(ys[4], np.asarray(traj[11].u_final).ravel(), 11, "$\\mathbf{s}_{12}$", "cooled", COOL, 12)
-step(ys[0] - FACE - 0.003, ys[1] + hf + 0.004, f"heating, {traj[0].lp_action:.0f} W", HEAT)
-step(ys[1] - FACE - 0.003, ys[2] + hf + 0.004, "cooling time $c$", COOL)
+ys = [0.659, 0.542, 0.425, 0.256, 0.139]
+plate(0.765)                                                   # the substrate, before any layer is deposited
+text(P1[0] + 0.032, 0.785, "build plate", fontsize=7.2, color=PLATE_E)
+text(P1[0] + 0.032, 0.761, "(substrate)", fontsize=6.9, color=PLATE_E)
+step(0.761, ys[0] + hf + 0.004, "initial field", INK2)
+field(ys[0], np.full(len(nodes), 300.0), 0, "$\\mathbf{s}_0$", "ambient", INK2)
+field(ys[1], np.asarray(traj[0].u_heat_final).ravel(), 0, "$\\mathbf{u}_1$", "heated", HEAT)
+field(ys[2], np.asarray(traj[0].u_final).ravel(), 0, "$\\mathbf{s}_1$", "cooled", COOL)
+field(ys[3], np.asarray(traj[11].u_heat_final).ravel(), 11, "$\\mathbf{u}_{12}$", "heated", HEAT)
+field(ys[4], np.asarray(traj[11].u_final).ravel(), 11, "$\\mathbf{s}_{12}$", "cooled", COOL)
+step(ys[0] - 0.004, ys[1] + hf + 0.004, f"heating, {traj[0].lp_action:.0f} W", HEAT)
+step(ys[1] - 0.004, ys[2] + hf + 0.004, "cooling time $c_l$", COOL)
 ymid = (ys[2] + ys[3] + hf) / 2
 text(x1 + wfield / 2, ymid + 0.010, "$\\vdots$", fontsize=11.5, color=INK3)
 text(x1 + wfield / 2 + 0.012, ymid + 0.010, "heat accumulates", ha="left", fontsize=7.1, color=INK2)
 text(x1 + wfield / 2 + 0.008, ys[3] + hf + 0.014, f"layer 12, {traj[11].lp_action:.0f} W",
      ha="left", fontsize=7.1, color=HEAT)
-step(ys[3] - FACE - 0.003, ys[4] + hf + 0.004, "cooling time $c$", COOL)
+step(ys[3] - 0.004, ys[4] + hf + 0.004, "cooling time $c_l$", COOL)
 cax = fig.add_axes([x1 + 0.012, 0.060, wfield - 0.024, 0.013])
 cb = fig.colorbar(plt.cm.ScalarMappable(norm=plt.Normalize(VMIN, VMAX), cmap=THERMAL), cax=cax, orientation="horizontal")
-cb.set_ticks([300, 2000, 2800, 5000]); cb.ax.get_xticklabels()  # noqa
+cb.set_ticks([300, 1000, 2000, 3000])
 cb.ax.tick_params(labelsize=6.9, length=1.6, pad=1); cb.outline.set_linewidth(0.3)
-_tl = cb.ax.get_xticklabels(); _tl[1].set_ha("right"); _tl[2].set_ha("left")   # 2000 | 2800 apart
 text(P1[0] + 0.032, 0.067, "T [K]", fontsize=7.1, color=INK2)
 
 # ------------------------------------------------------------------ (2) digital twin
 x2, w2 = P2
 yf = 0.800                                                   # flow line height
-CW, CH = 0.096, 0.088
+CW, CH = 0.094, 0.088
 
 
 def ensemble(cx, title, out, args, col, light, xl):
@@ -216,13 +216,13 @@ def plus(cx, col):
     text(cx, yf - 0.0008, "+", fontsize=9.8, color=col, fontweight="bold")
 
 
-xs = x2 + 0.026
-hx0, hx1 = ensemble(x2 + 0.098, "Heating", "h", "(\\mathbf{s}_{l-1}, a_l)", HEAT, HEAT_L, HEAT_XL)
+xs = x2 + 0.023
+hx0, hx1 = ensemble(x2 + 0.103, "Heating", "h", "(\\mathbf{s}_{l-1}, a_l)", HEAT, HEAT_L, HEAT_XL)
 px1 = x2 + 0.176
-cx0, cx1 = ensemble(x2 + 0.274, "Cooling", "c", "(\\mathbf{u}_l, c)", COOL, COOL_L, COOL_XL)
+cx0, cx1 = ensemble(x2 + 0.272, "Cooling", "c", "(\\mathbf{u}_l, c_l)", COOL, COOL_L, COOL_XL)
 px2 = x2 + 0.352
-text(xs, yf, "$\\mathbf{s}_{l-1}$", fontsize=9.9)
-arrow((xs + 0.017, yf), (hx0 - 0.002, yf))
+text(xs - 0.003, yf, "$\\mathbf{s}_{l-1}$", fontsize=9.9)
+arrow((xs + 0.021, yf), (hx0 - 0.002, yf))
 arrow((hx1 + 0.001, yf), (px1 - 0.012, yf), color=HEAT)
 plus(px1, HEAT)
 text(px1 + 0.022, yf + 0.001, "$\\mathbf{u}_l$", fontsize=9.9)
@@ -237,7 +237,7 @@ for x_from, x_to in ((xs, px1), (px1 + 0.022, px2)):
 ybot = yf - 0.066                                            # next layer, below the cards
 poly([px2 + 0.022, px2 + 0.022, xs, xs], [yf - 0.018, ybot, ybot, yf - 0.026])
 arrow((xs, ybot + 0.010), (xs, yf - 0.020), color=INK3, lw=0.75, ms=5)
-text(x2 + w2 / 2, ybot - 0.020, "each stage predicts an increment $\\Delta$ added to its input",
+text(x2 + w2 / 2, ybot - 0.020, "each stage predicts the change $\\Delta$, added to its input",
      fontsize=7.1, color=INK2)
 
 # predictive-uncertainty card (shading covers every label, with margin)
